@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>توك توك البلد - أوبر مثل</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<style>
+body {margin:0;font-family:'Tahoma',sans-serif;}
+header {background:#004aad;color:#fff;padding:15px;text-align:center;font-size:22px;font-weight:bold;position:sticky;top:0;}
+#map {height:70vh;width:100%;}
+button {padding:10px 15px;margin:5px;border:none;border-radius:8px;background:#0073e6;color:#fff;cursor:pointer;}
+button:hover{background:#005bb5;}
+.container {padding:10px;}
+</style>
+</head>
+<body>
+<header>توك توك البلد - حجز لحظي</header>
+
+<div class="container">
+  <button onclick="setUserLocation()">📍 حدد موقعي</button>
+  <button onclick="findNearestDriver()">🚖 حجز أقرب سائق</button>
+</div>
+
+<div id="map"></div>
+
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-database-compat.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+/* ==== إعداد Firebase ==== */
+const firebaseConfig = {
+  apiKey: "AIzaSyDFMtEB6OuvcftNTtDBiboO6JyQRuYh7Lo",
+  authDomain: "souq-draw.firebaseapp.com",
+  databaseURL: "https://souq-draw-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "souq-draw",
+  storageBucket: "souq-draw.appspot.com"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+/* ==== إعداد الخريطة ==== */
+let map = L.map('map').setView([26.07, 32.87], 12); // مركز افتراضي (أسوان)
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '© OpenStreetMap'
+}).addTo(map);
+
+let userMarker = null;
+let driverMarkers = {}; // تخزين علامات السائقين
+let userLatLng = null;
+
+/* ==== تحديد موقع المستخدم ==== */
+function setUserLocation() {
+  if(navigator.geolocation){
+    navigator.geolocation.getCurrentPosition(pos=>{
+      userLatLng = [pos.coords.latitude, pos.coords.longitude];
+      if(userMarker) map.removeLayer(userMarker);
+      userMarker = L.marker(userLatLng,{title:'موقعي'}).addTo(map).bindPopup('موقعي').openPopup();
+      map.setView(userLatLng, 15);
+      // حفظ موقع المستخدم في Firebase
+      const userId = 'currentUser';
+      db.ref('users/'+userId+'/location').set({lat: userLatLng[0], lng: userLatLng[1]});
+      alert('تم تحديد موقعك');
+    },()=>{alert('تعذر الحصول على الموقع');});
+  } else { alert('جهازك لا يدعم الموقع'); }
+}
+
+/* ==== عرض السائقين اللحظي ==== */
+function loadDriversRealtime(){
+  db.ref('drivers').on('value', snapshot=>{
+    snapshot.forEach(d=>{
+      const driver = d.val();
+      if(driver.status==='approved' && driver.location){
+        const id = d.key;
+        const latlng = [driver.location.lat, driver.location.lng];
+        if(driverMarkers[id]){
+          driverMarkers[id].setLatLng(latlng);
+        } else {
+          driverMarkers[id] = L.marker(latlng,{title:driver.name}).addTo(map).bindPopup(driver.name);
+        }
+      }
+    });
+  });
+}
+loadDriversRealtime();
+
+/* ==== العثور على أقرب سائق ==== */
+function findNearestDriver(){
+  if(!userLatLng){ alert('حدد موقعك أولاً'); return; }
+  db.ref('drivers').once('value', snap=>{
+    let minDist = Infinity, nearest = null;
+    snap.forEach(d=>{
+      const driver = d.val();
+      if(driver.status==='approved' && driver.location){
+        const dLat = driver.location.lat;
+        const dLng = driver.location.lng;
+        const dist = Math.sqrt(Math.pow(userLatLng[0]-dLat,2)+Math.pow(userLatLng[1]-dLng,2));
+        if(dist<minDist){ minDist=dist; nearest=d; }
+      }
+    });
+    if(nearest){
+      const driverData = nearest.val();
+      alert('أقرب سائق: '+driverData.name+' - '+driverData.phone);
+      // يمكن إرسال رسالة واتساب للسائق للحجز:
+      const msg = `مرحبا ${driverData.name}، تم حجز رحلة من ${userLatLng[0]},${userLatLng[1]}`;
+      window.open(`https://wa.me/${driverData.phone}?text=${encodeURIComponent(msg)}`,'_blank');
+    } else { alert('لا يوجد سائق متاح حالياً'); }
+  });
+}
+</script>
+</body>
+</html>
